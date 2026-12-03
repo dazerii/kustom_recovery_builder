@@ -243,49 +243,46 @@ jobs:
     - name: Set Build Date # Output will be use in Release
       run: |
         echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
-
+ 
     - name: Prepare Clean Metadata
       run: |
-        # Strip .git from the end of the URL to prevent 404 errors
         CLEAN_URL=$(echo "${{ github.event.inputs.DEVICE_TREE }}" | sed 's/\.git$//')
         echo "CLEAN_DEVICE_TREE=$CLEAN_URL" >> $GITHUB_ENV
-        
-        # Ensure COMMIT_ID is set (fetching from the device tree directory)
-        # Adjust the path 'device/*/${{ github.event.inputs.DEVICE_NAME }}' if your tree is elsewhere
         if [ -z "$COMMIT_ID" ]; then
           cd device/*/${{ github.event.inputs.DEVICE_NAME }} || cd android-recovery/device/*/${{ github.event.inputs.DEVICE_NAME }}
           echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
         fi
-        
-    - name: Upload to Release (boot and recovery)
-      if: github.event.inputs.BUILD_TARGET == 'boot' || github.event.inputs.BUILD_TARGET == 'recovery'
+
+    - name: Collect Output Files
+      run: |
+        P=android-recovery/out/target/product/${{ github.event.inputs.DEVICE_NAME }}
+        T=android-recovery/${{ github.event.inputs.DEVICE_PATH }}
+        mkdir -p release_files
+        find "$P" -maxdepth 1 -type f \( -name "*.img" -o -name "*.zip" -o -name "*.cpio" -o -name "*.md5" -o -name "*.sha*" -o -name "*.txt" -o -name "*.prop" -o -name "*.json" \) -size -1900M -exec cp -v {} release_files/ \;
+        if [ -d "$P/recovery/root" ]; then
+          tar -czf release_files/recovery_root.tar.gz -C "$P/recovery" root
+        fi
+        if [ -d "$P/ramdisk" ]; then
+          tar -czf release_files/ramdisk_dir.tar.gz -C "$P" ramdisk
+        fi
+        if [ -d "$T" ]; then
+          tar -czf release_files/device_tree.tar.gz --exclude=.git -C "$T" .
+        fi
+        ls -lh release_files
+
+    - name: Upload to Release (all files)
       uses: softprops/action-gh-release@v2
       with:
-        files: |
-          android-recovery/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/${{ github.event.inputs.BUILD_TARGET }}.img
+        files: release_files/*
+        fail_on_unmatched_files: true
         name: Unofficial PBRP for ${{ github.event.inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
         tag_name: ${{ github.run_id }}
         body: |
           Build: ${{ github.event.inputs.MANIFEST_BRANCH }}
+          Target: ${{ github.event.inputs.BUILD_TARGET }}
           Device: [Device Tree/Branch](${{ env.CLEAN_DEVICE_TREE }}/tree/${{ github.event.inputs.DEVICE_TREE_BRANCH }})
           Commit: Most recent [commit](${{ env.CLEAN_DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
-      continue-on-error: true
-      
-    - name: Upload to Release (if vendor_boot)
-      if: github.event.inputs.BUILD_TARGET == 'vendorboot'
-      uses: softprops/action-gh-release@v2
-      with:
-        files: |
-          android-recovery/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/vendor_boot.img
-          android-recovery/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/zip/../PBRP*.zip
-        name: Unofficial TWRP for ${{ github.event.inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
-        tag_name: ${{ github.run_id }}
-        body: |
-          Build: ${{ github.event.inputs.MANIFEST_BRANCH }}
-          Device: [Device Tree/Branch](${{ env.CLEAN_DEVICE_TREE }}/tree/${{ github.event.inputs.DEVICE_TREE_BRANCH }})
-          Commit: Most recent [commit](${{ env.CLEAN_DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
-      continue-on-error: true
-      
+          
     - name: Run LDCheck (Only if LDCHECK was set to check.)
       if: github.event.inputs.LDCHECK == 'check'
       run: |
@@ -315,3 +312,4 @@ jobs:
            "${{ secrets.GITHUB_TOKEN }}" \
            "${{ github.repository }}" \
            "${{ github.run_id }}"
+           
